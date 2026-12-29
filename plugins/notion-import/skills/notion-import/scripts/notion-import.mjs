@@ -237,12 +237,13 @@ async function transfer(src, pageId) {
     } catch (e) { await api('DELETE', `/files/${up.id}`).catch(() => {}); throw e; } finally { await fh.close(); }
   } finally { rmSync(tmp, { force: true }); }
 }
+const fileKey = (src) => { const u = new URL(sourceOf(src).url); return src.type === 'external' ? u.href : u.host + u.pathname; };
 const isWeb = (src) => src.type === 'external' && src.kind !== 'image'; // 유튜브 같은 외부 주소는 링크로 둡니다.
 async function fileNodes(src, pageId, node) {
   const s = sourceOf(src);
   if (!s.url) { node.warnings.add(`주소가 없는 파일: ${src.name || src.kind}`); return []; }
   if (isWeb(src)) return [linkPara(src.name || s.url, s.url)];
-  const u = new URL(s.url), key = src.type === 'external' ? s.url : u.host + u.pathname;
+  const key = fileKey(src);
   let f = state.files[key];
   if (!f) {
     try { f = await transfer(src, pageId); }
@@ -257,9 +258,8 @@ async function fileNodes(src, pageId, node) {
 }
 
 /* ---------- 페이지 본문 만들기 ---------- */
-async function build(node) {
-  const pageId = state.pages[node.id].id;
-  const ctx = { pageId: node.id, link: (id) => state.pages[id]?.id || null, warn: (m) => node.warnings.add(m), file: (src) => fileNodes(src, pageId, node) };
+async function build(node, io) {
+  const ctx = { pageId: node.id, warn: (m) => node.warnings.add(m), ...io };
   const out = [];
   if (node.kind === 'page') {
     if (node.props) {
@@ -295,10 +295,11 @@ async function build(node) {
 const name = (n) => (n.icon ? n.icon + ' ' : '') + (n.title || '제목 없음');
 async function plan() {
   const { order, kids } = await crawl();
-  let blocks = 0, files = 0;
-  const count = (list) => { for (const b of list || []) { blocks++; const s = b[b.type]; if (['image', 'video', 'audio', 'pdf', 'file'].includes(b.type) && !isWeb({ ...s, kind: b.type })) files++; if (b.type === 'unsupported' || b.type === 'transcription' || b.type === 'meeting_notes') nodeOf.warnings.add(`지원하지 않는 블록: ${s.block_type || b.type}`); count(b.children); } };
-  let nodeOf;
-  for (const n of order) { nodeOf = n; count(n.blocks); files += Object.values(n.props || {}).flatMap((p) => p.files || []).filter((f) => f.type === 'file').length; }
+  // 실제 변환을 그대로 거치되 파일은 세기만 합니다. 그래서 개수와 경고가 run과 같습니다.
+  let blocks = 0;
+  const files = new Set(), count = (list) => { for (const b of list || []) { blocks++; count(b.children); } };
+  const file = (src) => { if (sourceOf(src).url && !isWeb(src)) files.add(fileKey(src)); return []; };
+  for (const n of order) { count(n.blocks); await build(n, { file, link: (id) => (nodes.has(id) ? id : state.pages[id]?.id || null) }); }
   const show = (n, depth) => {
     const c = kids.get(n.id) || [];
     console.log('  '.repeat(depth) + `- ${name(n)}${n.kind === 'db' ? ` [데이터베이스, ${c.length}행]` : ''}${state.pages[n.id] ? ' (옮긴 적 있음)' : ''}`);
@@ -306,7 +307,7 @@ async function plan() {
     else c.forEach((x) => show(x, depth + 1));
   };
   (kids.get(null) || []).forEach((n) => show(n, 0));
-  console.log(`\n페이지 ${order.filter((n) => n.kind === 'page').length}개, 데이터베이스 ${order.filter((n) => n.kind === 'db').length}개, 블록 ${blocks}개, 파일 ${files}개`);
+  console.log(`\n페이지 ${order.filter((n) => n.kind === 'page').length}개, 데이터베이스 ${order.filter((n) => n.kind === 'db').length}개, 블록 ${blocks}개, 파일 ${files.size}개 (같은 파일은 한 번만 셈)`);
   warnings(order);
 }
 function warnings(order) {
@@ -336,7 +337,7 @@ async function run() {
     process.stderr.write(`\r옮기는 중… ${++i}/${order.length}`);
     if (n.skip) { skipped.push([n, n.skip]); continue; }
     try {
-      const chunks = split(await build(n), MAX);
+      const chunks = split(await build(n, { link: (id) => state.pages[id]?.id || null, file: (src) => fileNodes(src, state.pages[n.id].id, n) }), MAX);
       for (let c = 1; c < chunks.length; c++) {
         const key = `${n.id}#${c + 1}`;
         if (!state.pages[key]) await create(key, `${n.title || '제목 없음'} (${c + 1})`, state.pages[n.id].id);

@@ -138,7 +138,8 @@ test('plan은 archive에 아무것도 쓰지 않는다', async () => {
   const r = await cli('plan');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /페이지 5개, 데이터베이스 1개/);
-  assert.match(r.out, /연결된 보기/);
+  assert.match(r.out, /연결된 보기/); assert.match(r.out, /new_kind/);
+  assert.match(r.out, /파일 5개/, '두 행이 함께 쓰는 r.csv는 한 번만 센다');
   assert.equal((await api('GET', '/pages')).length, 0);
 });
 test('전체를 옮기면 구조가 같고 모든 본문이 에디터 스키마에 맞는다', async () => {

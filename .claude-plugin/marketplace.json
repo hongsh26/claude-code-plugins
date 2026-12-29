@@ -25,7 +25,7 @@
       "name": "notion-import",
       "source": "./plugins/notion-import",
       "displayName": "Notion Import",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "노션의 페이지, 데이터베이스, 첨부 파일을 my-archive 기록 저장소로 옮기는 스킬",
       "author": {
         "name": "hongsh26"
